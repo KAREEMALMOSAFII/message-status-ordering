@@ -1,0 +1,13 @@
+# Databases for the *IT tests:
+#   docker compose up -d
+#   POSTGRES_URL=jdbc:postgresql://localhost:5432/test REDIS_HOST=localhost mvn verify
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: test
+    ports: ["5432:5432"]
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
