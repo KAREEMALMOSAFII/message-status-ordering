@@ -38,14 +38,50 @@ Two things go wrong with "last write wins":
 | `MessageStatus` | Statuses and their ranks; `supersedes` decides whether a step is forward |
 | `StatusUpdater` | Read, decide, compare-and-set loop; returns `APPLIED`, `DUPLICATE` or `STALE` |
 | `MessageStore` | Storage contract with a version-checked write |
-| `InMemoryMessageStore` | Thread-safe implementation for tests |
+| `InMemoryMessageStore` | Thread-safe reference implementation |
+| `jdbc/JdbcMessageStore`, `redis/RedisMessageStore` | Real-storage adapters |
+| `demo/OutOfOrderDemo` | Naive vs ordered, side by side |
 
 ## Design notes
 
 - `FAILED`, `UNDELIVERED` and `DELIVERED` share a rank on purpose: whichever terminal outcome arrives first wins and the others are ignored, instead of flip-flopping.
 - `READ` outranks `DELIVERED`, so a read receipt can still arrive after delivery.
 - Where a status cache sits in front of the database, the same version check applies to the cache write; the database stays the source of truth.
-- Not included: HTTP endpoints, signature validation of provider callbacks, persistence adapters. They are deliberately outside this example.
+- The retry loop is bounded (20 attempts) and throws afterwards instead of spinning; under real contention a message has at most a handful of callbacks, so that bound is never close.
+- Not included: HTTP endpoints and signature validation of provider callbacks. See [webhook-status-gateway](https://github.com/KAREEMALMOSAFII/webhook-status-gateway) for those, built on this idea.
+
+## Try it
+
+```bash
+mvn -q compile exec:java -Dexec.mainClass=dev.kareem.statusordering.demo.OutOfOrderDemo
+```
+
+The demo feeds the same shuffled callbacks to a naive handler and to `StatusUpdater`. The naive one ends on `DELIVERED` after a `READ` was already seen; the ordered one ends on `READ`.
+
+## Use it
+
+```java
+MessageStore store = new InMemoryMessageStore();        // or JdbcMessageStore / RedisMessageStore
+StatusUpdater updater = new StatusUpdater(store);
+
+switch (updater.apply(new StatusEvent("SM123", MessageStatus.DELIVERED))) {
+    case APPLIED   -> { /* publish "delivered" to the rest of your system */ }
+    case DUPLICATE -> { /* provider retry, nothing to do */ }
+    case STALE     -> { /* late callback, safe to drop */ }
+}
+```
+
+Return `200` to the provider in all three cases; only `APPLIED` should trigger side effects.
+
+## Storage adapters
+
+| Adapter | How the compare-and-set is done |
+|---|---|
+| `InMemoryMessageStore` | `ConcurrentHashMap.replace` |
+| `JdbcMessageStore` (PostgreSQL) | `UPDATE ... WHERE message_id = ? AND version = ?` and `INSERT ... ON CONFLICT DO NOTHING` |
+| `RedisMessageStore` | One Lua script, atomic in Redis |
+
+All three run the same `MessageStoreContract` test suite, including the concurrent-callbacks test, so a new adapter only has to pass that suite. The PostgreSQL and Redis tests run against real containers (Testcontainers), so they need Docker.
 
 ## Run the tests
 
@@ -53,7 +89,7 @@ Two things go wrong with "last write wins":
 mvn verify
 ```
 
-The tests cover in-order delivery, late and duplicate events, competing terminal states, 200 randomly shuffled lifecycles, and 1,600 callbacks processed concurrently on 8 threads that must all converge on the final state.
+Unit tests cover in-order delivery, late and duplicate events, competing terminal states, 200 randomly shuffled lifecycles, and 1,600 callbacks on 8 threads. The `*IT` tests run the shared store contract against PostgreSQL and Redis.
 
 ## License
 
