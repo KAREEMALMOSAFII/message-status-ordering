@@ -81,12 +81,13 @@ Return `200` to the provider in all three cases; only `APPLIED` should trigger s
 | `JdbcMessageStore` (PostgreSQL) | `UPDATE ... WHERE message_id = ? AND version = ?` and `INSERT ... ON CONFLICT DO NOTHING` |
 | `RedisMessageStore` | One Lua script, atomic in Redis |
 
-All three run the same `MessageStoreContract` test suite, including the concurrent-callbacks test, so a new adapter only has to pass that suite. The PostgreSQL and Redis tests run against real containers (Testcontainers), so they need Docker.
+All three run the same `MessageStoreContract` test suite, including the concurrent-callbacks test, so a new adapter only has to pass that suite. The PostgreSQL and Redis tests run against real servers: CI starts them as service containers, and locally `docker compose up -d` does the same (see `docker-compose.yml`). Without them those tests are skipped.
 
 ## Run the tests
 
 ```bash
-mvn verify
+docker compose up -d
+POSTGRES_URL=jdbc:postgresql://localhost:5432/test REDIS_HOST=localhost mvn verify
 ```
 
 Unit tests cover in-order delivery, late and duplicate events, competing terminal states, 200 randomly shuffled lifecycles, and 1,600 callbacks on 8 threads. The `*IT` tests run the shared store contract against PostgreSQL and Redis.
